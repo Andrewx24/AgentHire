@@ -79,6 +79,25 @@ def status(candidate_id: str, value: str) -> None:
     typer.echo(f"{record['name']}: {record['status']}")
 
 
+@app.command()
+def replies() -> None:
+    """Check Gmail threads for replies to notes this app sent."""
+    from agenthire.mail import DeliveryError, sync_replies
+
+    load_repo_env()
+    try:
+        result = sync_replies(Pipeline(Settings()))
+    except DeliveryError as exc:
+        typer.echo(exc.message, err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"Checked {result['checked']} sent notes.")
+    if not result["replies"]:
+        typer.echo("No new replies.")
+        return
+    for item in result["replies"]:
+        typer.echo(f"{item['name']}: {item['note']}")
+
+
 @app.command("pipeline")
 def pipeline_command() -> None:
     """Print how many saved people are in each hiring status."""

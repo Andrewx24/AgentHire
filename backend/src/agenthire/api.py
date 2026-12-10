@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from agenthire.mail import DeliveryError, deliver
+from agenthire.mail import DeliveryError, deliver, sync_replies
 from agenthire.models import BriefError, Profile
 
 
@@ -153,6 +153,18 @@ def register(app: FastAPI) -> None:
     @app.get("/api/pipeline")
     def pipeline(request: Request) -> dict:
         return request.app.state.pipeline.store.pipeline_summary()
+
+    @app.post("/api/gmail/replies")
+    def gmail_replies(request: Request) -> JSONResponse:
+        client = getattr(request.app.state, "mail_client", None)
+        try:
+            result = sync_replies(request.app.state.pipeline, client)
+        except DeliveryError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"checked": 0, "replies": [], "detail": exc.message},
+            )
+        return JSONResponse(status_code=200, content=result)
 
     @app.post("/api/outreach/{outreach_id}/send")
     def send(outreach_id: str, request: Request) -> JSONResponse:

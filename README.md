@@ -56,6 +56,8 @@ Move a person through Shortlist, Contacted, Replied, Interview, or Rejected. Log
 
 Draft outreach from a card when you want copy. **Mark reviewed** stores your approval. It does not send mail. **Send next step** sends one step through Gmail only when all of these are true: the draft is reviewed, `[Your name]` and `[Your mailing address]` are filled, the profile has a public email, and `GMAIL_ACCESS_TOKEN` is set. Otherwise the API returns 409 and nothing is sent. A second click sends the next unsent step. Follow-ups are not sent on their own.
 
+**Check Gmail for replies** on Connectors reads threads for notes this app already sent. A reply snippet is stored and the person is marked replied. The check does not send mail. `agenthire replies` does the same thing from the command line.
+
 ## Connectors
 
 | Source | What it does |
@@ -64,7 +66,7 @@ Draft outreach from a card when you want copy. **Mark reviewed** stores your app
 | Apollo | People search when `APOLLO_API_KEY` is set. |
 | Gmail | Sends one reviewed step when `GMAIL_ACCESS_TOKEN` is set. Off until then. |
 
-The same pipeline is available to an MCP client at `POST /mcp` (`find_candidates`, `score_candidate`, `get_shortlist`, `draft_outreach`, `rate_candidate`, `set_status`, `record_reply`, `refresh_role`, `pipeline`). Pointing Claude chat at it still needs a public HTTPS host. That host is not part of this repo.
+The same pipeline is available to an MCP client at `POST /mcp` (`find_candidates`, `score_candidate`, `get_shortlist`, `draft_outreach`, `rate_candidate`, `set_status`, `record_reply`, `refresh_role`, `pipeline`, `sync_replies`). Claude Code can call that local URL. Claude chat needs a public HTTPS host, which this repo does not run.
 
 ## Rules that are enforced in code
 
@@ -83,13 +85,19 @@ Standing instructions for an assistant live in `CLAUDE.md`. Task skills live in 
 cd backend && .venv/bin/pytest
 ```
 
+## Rate limits
+
+GitHub search without a token is about 10 requests a minute. With a personal token it is about 30 search requests a minute. This app does not retry in a loop and does not scrape LinkedIn. Gmail sends one step per click. Do not point a cron job at send.
+
 ## Cost
 
-GitHub search is free with a personal token. There is no required paid model call: scoring is deterministic. Apollo is optional and billed by Apollo if you use it. This is meant to stay cheaper than a Juicebox seat for a low volume of roles; compare it with the plan you actually pay for, not a guessed list price.
+Scoring does not call a paid model. GitHub search is free with a personal token. Apollo is optional and billed by Apollo only if you set a key.
 
-## Not in this branch
+Juicebox's public list price, checked against write-ups of juicebox.ai/pricing in October and November 2026, is $119 per seat a month on the Starter plan billed monthly, or $99 billed yearly. Growth is $199 or $179. An agent add-on is listed at $199 a month. Those pages are secondary; confirm the live price before you compare a quote. For a few roles a month, AgentHire's required spend is $0 plus whatever Apollo credits you choose to buy.
 
-- A connected Gmail account. Sending works when you set `GMAIL_ACCESS_TOKEN`; this repo does not mint that token.
-- A public URL for the MCP connector in Claude chat
-- LinkedIn
-- The Figma file itself (the screens here are Find, Shortlist, Pipeline, and Connectors)
+## Still needs an account or a host
+
+- `GMAIL_ACCESS_TOKEN` is not minted here. Sending and reply checks stay off until you set one.
+- A public HTTPS URL so Claude chat can add this MCP server. Local `POST /mcp` is what Claude Code can use.
+- LinkedIn. Do not scrape it.
+- The Figma file is the design source (https://www.figma.com/design/i3vmfDMDhKIBg7gpTmlD8R). These screens are the running app.

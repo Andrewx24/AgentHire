@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     gmail_access_token: str = ""
     github_api: str = "https://api.github.com"
     apollo_search_url: str = "https://api.apollo.io/api/v1/mixed_people/search"
+    gmail_api: str = "https://gmail.googleapis.com/gmail/v1/users/me"
     gmail_send_url: str = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
     @property

@@ -352,6 +352,27 @@ class Store:
         self.export_role(role_id)
         return self.get_candidate(candidate_id)
 
+    def pending_sends(self) -> list[dict]:
+        with self._lock, self._session() as conn:
+            rows = conn.execute(
+                """
+                SELECT s.gmail_id, s.candidate_id, s.step, c.name, c.status
+                FROM sends s
+                JOIN candidates c ON c.id = s.candidate_id
+                ORDER BY s.created_at
+                """
+            ).fetchall()
+        return [
+            {
+                "gmail_id": row["gmail_id"],
+                "candidate_id": row["candidate_id"],
+                "step": row["step"],
+                "name": row["name"],
+                "status": row["status"],
+            }
+            for row in rows
+        ]
+
     def mark_step_sent(self, outreach_id: str, step: int, gmail_id: str) -> dict:
         with self._lock, self._session() as conn:
             row = conn.execute(
