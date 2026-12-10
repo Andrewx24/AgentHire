@@ -147,6 +147,14 @@ TOOLS = [
         "description": "List saved candidates grouped by hiring status. Does not invent people.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "sync_replies",
+        "description": (
+            "Read Gmail threads for notes this app already sent and store a reply snippet. "
+            "Does nothing unless GMAIL_ACCESS_TOKEN is set. Does not send email."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -240,6 +248,13 @@ def _call(name: str, arguments: dict, pipeline: Pipeline):
         return pipeline.refresh(arguments.get("role_id") or "", arguments.get("limit") or 8)
     if name == "pipeline":
         return pipeline.store.pipeline_summary()
+    if name == "sync_replies":
+        from agenthire.mail import DeliveryError, sync_replies
+
+        try:
+            return sync_replies(pipeline)
+        except DeliveryError as exc:
+            raise ValueError(exc.message) from exc
     raise ValueError(f"Unknown tool: {name}")
 
 

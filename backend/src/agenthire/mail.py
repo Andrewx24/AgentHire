@@ -72,7 +72,7 @@ def post_gmail(settings: Settings, client: httpx.Client, recipient: str, step: d
         json={"raw": raw},
     )
     if response.status_code != 200:
-        raise DeliveryError(_gmail_error(response, settings), 502)
+        raise DeliveryError(_gmail_error(response, settings, "the send"), 502)
     body = response.json()
     gmail_id = body.get("id") or ""
     if not gmail_id:
@@ -80,7 +80,92 @@ def post_gmail(settings: Settings, client: httpx.Client, recipient: str, step: d
     return str(gmail_id)
 
 
-def _gmail_error(response: httpx.Response, settings: Settings) -> str:
+def sync_replies(pipeline: Pipeline, client: httpx.Client | None = None) -> dict:
+    """Read Gmail threads for notes this app sent and store any reply snippet."""
+    settings = pipeline.settings
+    if not settings.gmail_access_token:
+        raise DeliveryError(
+            "Gmail is not connected. Set GMAIL_ACCESS_TOKEN. Nothing was changed.",
+            409,
+        )
+    sends = pipeline.store.pending_sends()
+    owns_client = client is None
+    client = client or httpx.Client(timeout=20)
+    replies: list[dict] = []
+    checked = 0
+    seen: set[str] = set()
+    try:
+        for item in sends:
+            candidate_id = item["candidate_id"]
+            if candidate_id in seen or item["status"] == "replied":
+                continue
+            checked += 1
+            snippet = reply_snippet(settings, client, item["gmail_id"])
+            if not snippet:
+                continue
+            pipeline.store.record_reply(candidate_id, snippet)
+            seen.add(candidate_id)
+            replies.append({"candidate_id": candidate_id, "name": item["name"], "note": snippet})
+    except httpx.HTTPError as exc:
+        raise DeliveryError(
+            f"Gmail request failed ({exc.__class__.__name__}). No further replies were recorded.",
+            502,
+        ) from exc
+    finally:
+        if owns_client:
+            client.close()
+    return {"checked": checked, "replies": replies}
+
+
+def reply_snippet(settings: Settings, client: httpx.Client, gmail_id: str) -> str | None:
+    message = _gmail_json(settings, client, f"messages/{gmail_id}", {"format": "minimal"})
+    if message is None:
+        return None
+    thread_id = message.get("threadId") or ""
+    if not thread_id:
+        return None
+    thread = _gmail_json(
+        settings,
+        client,
+        f"threads/{thread_id}",
+        {"format": "metadata", "metadataHeaders": "From"},
+    )
+    if thread is None:
+        return None
+    for item in thread.get("messages") or []:
+        if item.get("id") == gmail_id:
+            continue
+        labels = set(item.get("labelIds") or [])
+        if "SENT" in labels and "INBOX" not in labels:
+            continue
+        snippet = (item.get("snippet") or "").strip()
+        token = settings.gmail_access_token
+        if not snippet or (token and token in snippet):
+            snippet = "Reply found in the Gmail thread."
+        return snippet[:500]
+    return None
+
+
+def _gmail_json(settings: Settings, client: httpx.Client, path: str, params: dict) -> dict | None:
+    response = client.get(
+        f"{settings.gmail_api.rstrip('/')}/{path}",
+        params=params,
+        headers={
+            "Authorization": f"Bearer {settings.gmail_access_token}",
+            "User-Agent": "agenthire",
+        },
+    )
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        raise DeliveryError(_gmail_error(response, settings, "the mailbox read"), 502)
+    body = response.json()
+    if not isinstance(body, dict):
+        raise DeliveryError("Gmail returned an unexpected mailbox payload.", 502)
+    return body
+
+
+def _gmail_error(response: httpx.Response, settings: Settings, action: str = "the request") -> str:
     message = ""
     try:
         payload = response.json()
@@ -93,5 +178,5 @@ def _gmail_error(response: httpx.Response, settings: Settings) -> str:
     if token and token in message:
         message = ""
     if not message:
-        return f"Gmail refused the send ({response.status_code}). Nothing was recorded."
-    return f"Gmail refused the send ({response.status_code}): {message}"
+        return f"Gmail refused {action} ({response.status_code}). Nothing else was changed."
+    return f"Gmail refused {action} ({response.status_code}): {message}"
