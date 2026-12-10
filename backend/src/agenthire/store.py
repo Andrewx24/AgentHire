@@ -56,7 +56,16 @@ CREATE TABLE IF NOT EXISTS outreach (
   sequence_json TEXT NOT NULL,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  approved_at TEXT
+  approved_at TEXT,
+  sent_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS sends (
+  id TEXT PRIMARY KEY,
+  outreach_id TEXT NOT NULL,
+  candidate_id TEXT NOT NULL,
+  step INTEGER NOT NULL,
+  gmail_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
 );
 """
 
@@ -85,6 +94,11 @@ class Store:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(roles)")}
             if "meta_json" not in columns:
                 conn.execute("ALTER TABLE roles ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'")
+            outreach_columns = {row[1] for row in conn.execute("PRAGMA table_info(outreach)")}
+            if outreach_columns and "sent_json" not in outreach_columns:
+                conn.execute(
+                    "ALTER TABLE outreach ADD COLUMN sent_json TEXT NOT NULL DEFAULT '[]'"
+                )
 
     @contextmanager
     def _session(self):
@@ -259,6 +273,169 @@ class Store:
         self.export_role(record["role_id"])
         return record
 
+    def known_identities(self, role_id: str) -> set[tuple[str, str]]:
+        with self._session() as conn:
+            rows = conn.execute(
+                "SELECT source, external_id FROM candidates WHERE role_id = ?",
+                (role_id,),
+            ).fetchall()
+        return {(row["source"], row["external_id"].lower()) for row in rows}
+
+    def add_candidates(
+        self,
+        role_id: str,
+        ranked: list[tuple[Profile, Score]],
+        filtered: list[tuple[Profile, Score]],
+    ) -> int:
+        created = utcnow()
+        with self._lock, self._session() as conn:
+            for profile, score in ranked:
+                self._insert_candidate(conn, role_id, profile, score, "sourced", created)
+            for profile, score in filtered:
+                self._insert_candidate(conn, role_id, profile, score, "filtered", created)
+        added = len(ranked) + len(filtered)
+        if added:
+            self.export_role(role_id)
+        return added
+
+    def update_role_brief(self, role_id: str, brief: RoleBrief, meta: dict) -> None:
+        with self._session() as conn:
+            conn.execute(
+                """
+                UPDATE roles
+                SET brief_json = ?, meta_json = ?
+                WHERE id = ?
+                """,
+                (brief.model_dump_json(), json.dumps(meta), role_id),
+            )
+
+    def set_status(self, candidate_id: str, status: str) -> dict:
+        allowed = {"sourced", "shortlisted", "contacted", "replied", "interview", "rejected"}
+        if status not in allowed:
+            raise ValueError(f"Status must be one of: {', '.join(sorted(allowed))}.")
+        with self._lock, self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM candidates WHERE id = ?", (candidate_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(candidate_id)
+            conn.execute(
+                "UPDATE candidates SET status = ? WHERE id = ?",
+                (status, candidate_id),
+            )
+            role_id = row["role_id"]
+        self.export_role(role_id)
+        return self.get_candidate(candidate_id)
+
+    def record_reply(self, candidate_id: str, note: str) -> dict:
+        text = note.strip()
+        if not text:
+            raise ValueError("A reply note is required.")
+        with self._lock, self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM candidates WHERE id = ?", (candidate_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(candidate_id)
+            conn.execute(
+                """
+                INSERT INTO feedback (id, candidate_id, role_id, rating, reason, created_at)
+                VALUES (?, ?, ?, 'replied', ?, ?)
+                """,
+                (new_id("fb"), candidate_id, row["role_id"], text, utcnow()),
+            )
+            conn.execute(
+                "UPDATE candidates SET status = 'replied' WHERE id = ?",
+                (candidate_id,),
+            )
+            role_id = row["role_id"]
+        self.export_role(role_id)
+        return self.get_candidate(candidate_id)
+
+    def mark_step_sent(self, outreach_id: str, step: int, gmail_id: str) -> dict:
+        with self._lock, self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM outreach WHERE id = ?", (outreach_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(outreach_id)
+            sent = json.loads(row["sent_json"] or "[]")
+            if step not in sent:
+                sent.append(step)
+            conn.execute(
+                """
+                UPDATE outreach
+                SET sent_json = ?, status = 'sent'
+                WHERE id = ?
+                """,
+                (json.dumps(sent), outreach_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO sends (id, outreach_id, candidate_id, step, gmail_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (new_id("snd"), outreach_id, row["candidate_id"], step, gmail_id, utcnow()),
+            )
+            conn.execute(
+                """
+                UPDATE candidates
+                SET status = 'contacted'
+                WHERE id = ? AND status NOT IN ('replied', 'interview')
+                """,
+                (row["candidate_id"],),
+            )
+            candidate_id = row["candidate_id"]
+            role_id = row["role_id"]
+        self.export_role(role_id)
+        candidate = self.get_candidate(candidate_id)
+        return {
+            "sent": True,
+            "step": step,
+            "detail": f"Step {step} was sent from Gmail.",
+            "outreach": candidate["outreach"],
+            "candidate": candidate,
+        }
+
+    def pipeline_summary(self) -> dict:
+        with self._session() as conn:
+            counts = {
+                row["status"]: row["n"]
+                for row in conn.execute(
+                    "SELECT status, COUNT(*) AS n FROM candidates GROUP BY status"
+                )
+            }
+            rows = conn.execute(
+                """
+                SELECT c.*, r.title AS role_title, r.created_at AS role_created_at
+                FROM candidates c
+                JOIN roles r ON r.id = c.role_id
+                WHERE c.status != 'filtered'
+                ORDER BY c.score DESC, c.name COLLATE NOCASE
+                """
+            ).fetchall()
+            people = []
+            for row in rows:
+                people.append(
+                    {
+                        "id": row["id"],
+                        "role_id": row["role_id"],
+                        "role_title": row["role_title"],
+                        "role_created_at": row["role_created_at"],
+                        "name": row["name"],
+                        "status": row["status"],
+                        "score": row["score"],
+                        "profile_url": row["profile_url"],
+                        "source": row["source"],
+                    }
+                )
+        ordered = ["shortlisted", "contacted", "replied", "interview", "sourced", "rejected"]
+        return {
+            "counts": {status: int(counts.get(status, 0)) for status in ordered},
+            "filtered_count": int(counts.get("filtered", 0)),
+            "candidates": people,
+        }
+
     def preference_context(self) -> PreferenceContext:
         with self._lock, self._session() as conn:
             rows = conn.execute(
@@ -276,6 +453,8 @@ class Store:
         for row in rows:
             skills = json.loads(row["skills_json"] or "[]")
             reason = (row["reason"] or "").strip()
+            if row["rating"] == "replied":
+                continue
             if row["rating"] in {"good_fit", "interviewed"}:
                 for skill in skills:
                     if skill not in good:
@@ -400,4 +579,5 @@ def _outreach_record(row: sqlite3.Row) -> dict:
         "status": row["status"],
         "created_at": row["created_at"],
         "approved_at": row["approved_at"],
+        "sent_steps": [int(step) for step in json.loads(row["sent_json"] or "[]")],
     }

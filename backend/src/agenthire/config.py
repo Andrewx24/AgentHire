@@ -35,8 +35,10 @@ class Settings(BaseSettings):
     sender_name: str = ""
     sender_company: str = ""
     physical_address: str = ""
+    gmail_access_token: str = ""
     github_api: str = "https://api.github.com"
     apollo_search_url: str = "https://api.apollo.io/api/v1/mixed_people/search"
+    gmail_send_url: str = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
     @property
     def db_path(self) -> Path:

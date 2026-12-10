@@ -48,6 +48,47 @@ def find(
 
 
 @app.command()
+def refresh(role_id: str, limit: int = 8) -> None:
+    """Search a saved role again. People already stored keep their status."""
+    load_repo_env()
+    try:
+        result = Pipeline(Settings()).refresh(role_id, limit)
+    except BriefError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    except KeyError as exc:
+        typer.echo("Role not found.", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"Added {result['added']}. Already saved: {result['skipped']}.")
+    for candidate in result["candidates"]:
+        typer.echo(f"{candidate['score']:>3}  {candidate['status']:<12} {candidate['name']}")
+
+
+@app.command()
+def status(candidate_id: str, value: str) -> None:
+    """Set sourced, shortlisted, contacted, replied, interview, or rejected."""
+    load_repo_env()
+    try:
+        record = Pipeline(Settings()).store.set_status(candidate_id, value)
+    except KeyError as exc:
+        typer.echo("Candidate not found.", err=True)
+        raise typer.Exit(code=2) from exc
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"{record['name']}: {record['status']}")
+
+
+@app.command("pipeline")
+def pipeline_command() -> None:
+    """Print how many saved people are in each hiring status."""
+    load_repo_env()
+    summary = Pipeline(Settings()).store.pipeline_summary()
+    for name, count in summary["counts"].items():
+        typer.echo(f"{count:>4}  {name}")
+
+
+@app.command()
 def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Start the API on localhost."""
     import uvicorn

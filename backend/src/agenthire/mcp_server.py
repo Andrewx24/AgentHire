@@ -87,6 +87,66 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "set_status",
+        "description": (
+            "Move a saved candidate to sourced, shortlisted, contacted, replied, "
+            "interview, or rejected. Does not send email."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "candidate_id": {"type": "string"},
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "sourced",
+                        "shortlisted",
+                        "contacted",
+                        "replied",
+                        "interview",
+                        "rejected",
+                    ],
+                },
+            },
+            "required": ["candidate_id", "status"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "record_reply",
+        "description": "Store a reply note and mark the candidate replied. Does not send email.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "candidate_id": {"type": "string"},
+                "note": {"type": "string"},
+            },
+            "required": ["candidate_id", "note"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "refresh_role",
+        "description": (
+            "Search the saved job description again. People already saved keep their "
+            "status and score. Only new source profiles are added."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "role_id": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 15},
+            },
+            "required": ["role_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "pipeline",
+        "description": "List saved candidates grouped by hiring status. Does not invent people.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -166,6 +226,20 @@ def _call(name: str, arguments: dict, pipeline: Pipeline):
             arguments.get("rating") or "",
             arguments.get("reason") or "",
         )
+    if name == "set_status":
+        return pipeline.store.set_status(
+            arguments.get("candidate_id") or "",
+            arguments.get("status") or "",
+        )
+    if name == "record_reply":
+        return pipeline.store.record_reply(
+            arguments.get("candidate_id") or "",
+            arguments.get("note") or "",
+        )
+    if name == "refresh_role":
+        return pipeline.refresh(arguments.get("role_id") or "", arguments.get("limit") or 8)
+    if name == "pipeline":
+        return pipeline.store.pipeline_summary()
     raise ValueError(f"Unknown tool: {name}")
 
 

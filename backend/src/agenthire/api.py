@@ -8,8 +8,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from agenthire.mail import DeliveryError, deliver
 from agenthire.models import BriefError, Profile
-from agenthire.outreach import send_block_reason
 
 
 class JobRequest(BaseModel):
@@ -33,6 +33,14 @@ class ScoreRequest(BaseModel):
 class FeedbackRequest(BaseModel):
     rating: Literal["good_fit", "bad_fit", "interviewed"]
     reason: str = Field(default="", max_length=500)
+
+
+class StatusRequest(BaseModel):
+    status: Literal["sourced", "shortlisted", "contacted", "replied", "interview", "rejected"]
+
+
+class ReplyRequest(BaseModel):
+    note: str = Field(min_length=1, max_length=500)
 
 
 def register(app: FastAPI) -> None:
@@ -115,14 +123,50 @@ def register(app: FastAPI) -> None:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Draft not found.") from exc
 
+    @app.post("/api/candidates/{candidate_id}/status")
+    def status(candidate_id: str, body: StatusRequest, request: Request) -> dict:
+        try:
+            return request.app.state.pipeline.store.set_status(candidate_id, body.status)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Candidate not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/candidates/{candidate_id}/reply")
+    def reply(candidate_id: str, body: ReplyRequest, request: Request) -> dict:
+        try:
+            return request.app.state.pipeline.store.record_reply(candidate_id, body.note)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Candidate not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/roles/{role_id}/refresh")
+    def refresh(role_id: str, request: Request, limit: int = 8) -> dict:
+        try:
+            return request.app.state.pipeline.refresh(role_id, limit)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Role not found.") from exc
+        except BriefError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/pipeline")
+    def pipeline(request: Request) -> dict:
+        return request.app.state.pipeline.store.pipeline_summary()
+
     @app.post("/api/outreach/{outreach_id}/send")
     def send(outreach_id: str, request: Request) -> JSONResponse:
+        client = getattr(request.app.state, "mail_client", None)
         try:
-            draft = request.app.state.pipeline.store.get_outreach(outreach_id)
+            result = deliver(request.app.state.pipeline, outreach_id, client)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Draft not found.") from exc
-        reason = send_block_reason(draft["status"], draft["sequence"])
-        return JSONResponse(status_code=409, content={"sent": False, "detail": reason})
+        except DeliveryError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"sent": False, "detail": exc.message},
+            )
+        return JSONResponse(status_code=200, content=result)
 
     @app.post("/mcp")
     async def mcp(request: Request):

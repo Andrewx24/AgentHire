@@ -249,6 +249,18 @@ textarea:focus, input:focus, button:focus-visible, a:focus-visible {
   border: 1px solid var(--line);
 }
 
+.board { display: grid; gap: 14px; }
+.group { padding: 18px; display: grid; gap: 8px; }
+.group h2 { margin: 0; font-size: 18px; }
+.person {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  text-decoration: none;
+}
+
 .connectors { display: grid; gap: 12px; margin-top: 24px; }
 .connector { padding: 18px; display: grid; gap: 6px; }
 .pill {

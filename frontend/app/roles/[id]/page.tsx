@@ -12,11 +12,21 @@ const RATINGS = [
   { id: "interviewed", label: "Interviewed" },
 ] as const;
 
+const STATUSES = [
+  { id: "shortlisted", label: "Shortlist" },
+  { id: "contacted", label: "Contacted" },
+  { id: "replied", label: "Replied" },
+  { id: "interview", label: "Interview" },
+  { id: "rejected", label: "Rejected" },
+] as const;
+
 export default function RolePage() {
   const params = useParams<{ id: string }>();
   const id = params.id;
   const [payload, setPayload] = useState<RolePayload | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -42,14 +52,38 @@ export default function RolePage() {
     });
   }
 
-  if (error) {
-    return (
-      <p className="error" role="alert">
-        {error} <Link href="/">Back to find</Link>
-      </p>
-    );
+  async function refresh() {
+    if (!id) return;
+    setRefreshing(true);
+    setNotice("");
+    setError("");
+    try {
+      const next = await api<RolePayload>(`/api/roles/${id}/refresh`, { method: "POST" });
+      setPayload(next);
+      const added = next.added ?? 0;
+      const skipped = next.skipped ?? 0;
+      setNotice(
+        added === 0
+          ? `No new people. ${skipped} from this search were already on this shortlist.`
+          : `Added ${added} new ${added === 1 ? "person" : "people"}. ${skipped} from this search were already on this shortlist.`,
+      );
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Could not refresh this shortlist.");
+    } finally {
+      setRefreshing(false);
+    }
   }
-  if (!payload) return <p className="muted">Loading shortlist…</p>;
+
+  if (!payload) {
+    if (error) {
+      return (
+        <p className="error" role="alert">
+          {error} <Link href="/">Back to find</Link>
+        </p>
+      );
+    }
+    return <p className="muted">Loading shortlist…</p>;
+  }
 
   const { role, candidates, filtered_out: filtered } = payload;
   const brief = role.brief;
@@ -64,6 +98,18 @@ export default function RolePage() {
           {formatWhen(role.created_at)}
           {brief.location ? ` · ${brief.location}` : ""} · {brief.remote_policy}
         </p>
+        <div className="row">
+          <button className="ghost" type="button" disabled={refreshing} onClick={refresh}>
+            {refreshing ? "Refreshing…" : "Refresh search"}
+          </button>
+          <Link href="/pipeline">Open pipeline</Link>
+        </div>
+        {notice ? <p className="muted">{notice}</p> : null}
+        {error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : null}
       </div>
       <div className="layout">
         <aside className="brief panel">
@@ -138,6 +184,11 @@ export default function RolePage() {
   );
 }
 
+function sentLabel(steps: number[] | undefined): string {
+  if (!steps || steps.length === 0) return "";
+  return `Sent step ${steps.join(", ")}.`;
+}
+
 function RequirementList({ items, empty }: { items: Requirement[]; empty: string }) {
   if (items.length === 0) return <p className="muted">{empty}</p>;
   return (
@@ -210,6 +261,63 @@ function CandidateCard({
     }
   }
 
+  async function move(status: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await api<Candidate>(`/api/candidates/${candidate.id}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status }),
+      });
+      onChange({ ...candidate, ...next });
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Could not update the status.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logReply() {
+    const note = reason.trim();
+    if (!note) {
+      setError("Write what they said before logging the reply.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const next = await api<Candidate>(`/api/candidates/${candidate.id}/reply`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      });
+      onChange({ ...candidate, ...next });
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Could not log the reply.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendStep() {
+    if (!candidate.outreach) return;
+    setBusy(true);
+    setError("");
+    try {
+      const body = await api<{ candidate: Candidate }>(
+        `/api/outreach/${candidate.outreach.id}/send`,
+        { method: "POST" },
+      );
+      onChange({ ...candidate, ...body.candidate });
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "Nothing was sent.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const reviewed =
+    candidate.outreach?.status === "approved" || candidate.outreach?.status === "sent";
+
   return (
     <article className="card panel">
       <div className="card-top">
@@ -280,11 +388,26 @@ function CandidateCard({
           Draft outreach
         </button>
       </div>
-      {candidate.status !== "sourced" && candidate.status !== "filtered" ? (
-        <p className="muted">
-          Status: {candidate.status.replaceAll("_", " ")}
-          {candidate.feedback?.reason ? ` — ${candidate.feedback.reason}` : ""}
-        </p>
+      <div className="row">
+        {STATUSES.map((item) => (
+          <button
+            key={item.id}
+            className="tiny"
+            type="button"
+            aria-pressed={candidate.status === item.id}
+            disabled={busy}
+            onClick={() => move(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+        <button className="tiny" type="button" disabled={busy} onClick={logReply}>
+          Log reply
+        </button>
+      </div>
+      <p className="muted">Status: {candidate.status.replaceAll("_", " ")}</p>
+      {candidate.feedback?.reason ? (
+        <p className="muted">Last note: {candidate.feedback.reason}</p>
       ) : null}
       {error ? (
         <p className="error" role="alert">
@@ -314,12 +437,19 @@ function CandidateCard({
             <button
               className="tiny"
               type="button"
-              disabled={busy || candidate.outreach.status === "approved"}
+              disabled={busy || reviewed}
               onClick={approve}
             >
-              {candidate.outreach.status === "approved" ? "Reviewed" : "Mark reviewed"}
+              {reviewed ? "Reviewed" : "Mark reviewed"}
             </button>
-            <span className="muted">Reviewing a draft does not send it. Sending is off.</span>
+            <button className="tiny" type="button" disabled={busy || !reviewed} onClick={sendStep}>
+              Send next step
+            </button>
+            <span className="muted">
+              {sentLabel(candidate.outreach.sent_steps)} Reviewing a draft does not send it. Send
+              uses Gmail only after review, with a public email and GMAIL_ACCESS_TOKEN set. One
+              step per click.
+            </span>
           </div>
         </div>
       ) : null}

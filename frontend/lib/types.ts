@@ -28,6 +28,7 @@ export type Outreach = {
   id: string;
   status: string;
   sequence: SequenceStep[];
+  sent_steps?: number[];
 };
 
 export type Candidate = {
@@ -72,6 +73,8 @@ export type RolePayload = {
   filtered_out: Candidate[];
   sources: SourceInfo[];
   preference_note: string;
+  added?: number;
+  skipped?: number;
 };
 
 export type RoleSummary = {
