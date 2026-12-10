@@ -1,4 +1,4 @@
-"""Draft a three-step note. Nothing in this module sends mail."""
+"""Draft a three-step note and decide whether one step is allowed to send."""
 
 from __future__ import annotations
 
@@ -58,14 +58,42 @@ def draft_sequence(
     ]
 
 
-def send_block_reason(status: str, sequence: list[dict]) -> str:
-    """Sending is refused until a mailbox exists. This build never has one."""
-    if status != "approved":
+def send_block_reason(
+    status: str,
+    sequence: list[dict],
+    *,
+    gmail_connected: bool,
+    recipient: str | None,
+    sent_steps: list[int],
+) -> str | None:
+    """Return a reason to refuse, or None when this step may be sent."""
+    if status not in {"approved", "sent"}:
         return "Approve the draft before anything can be sent."
     blob = "\n".join(f"{item.get('subject', '')}\n{item.get('body', '')}" for item in sequence)
     if PLACEHOLDER_NAME in blob or PLACEHOLDER_ADDRESS in blob:
         return "Replace the sender name and mailing address placeholders before sending."
-    return "Gmail is not connected. The approved draft is saved and nothing was sent."
+    if not gmail_connected:
+        return "Gmail is not connected. Set GMAIL_ACCESS_TOKEN. The approved draft is saved and nothing was sent."
+    if not _usable_email(recipient):
+        return "This profile has no public email. Nothing was sent."
+    if next_unsent_step(sequence, sent_steps) is None:
+        return "Every step in this sequence was already sent."
+    return None
+
+
+def next_unsent_step(sequence: list[dict], sent_steps: list[int]) -> dict | None:
+    sent = {int(step) for step in sent_steps}
+    for item in sequence:
+        if int(item.get("step", 0)) not in sent:
+            return item
+    return None
+
+
+def _usable_email(value: str | None) -> bool:
+    if not value:
+        return False
+    text = value.strip()
+    return "@" in text and " " not in text
 
 
 def _greeting_name(name: str) -> str:

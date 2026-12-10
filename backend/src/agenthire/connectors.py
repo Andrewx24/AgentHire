@@ -15,7 +15,7 @@ def probe_connectors(settings: Settings, client: httpx.Client | None = None) -> 
     finally:
         if owns:
             client.close()
-    return [github, _apollo(settings), _gmail()]
+    return [github, _apollo(settings), _gmail(settings)]
 
 
 def _github(settings: Settings, client: httpx.Client) -> dict:
@@ -74,13 +74,23 @@ def _apollo(settings: Settings) -> dict:
     }
 
 
-def _gmail() -> dict:
+def _gmail(settings: Settings) -> dict:
+    if settings.gmail_access_token:
+        return {
+            "id": "gmail",
+            "name": "Gmail",
+            "state": "ready",
+            "detail": (
+                "A Gmail token is set. A send still needs a reviewed draft, a public email, "
+                "and your click. Approving a draft does not send it."
+            ),
+        }
     return {
         "id": "gmail",
         "name": "Gmail",
         "state": "off",
         "detail": (
-            "Drafts are saved in AgentHire. Sending is off until a mailbox is connected, "
+            "Set GMAIL_ACCESS_TOKEN to send from Gmail. Drafts stay local until then, "
             "and approving a draft does not send it."
         ),
     }

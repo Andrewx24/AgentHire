@@ -21,8 +21,9 @@ export default function ConnectorsPage() {
       <p className="eyebrow">MCP connectors</p>
       <h1>What this run can reach.</h1>
       <p className="lede">
-        GitHub search is the live source. Apollo runs only with an API key. Gmail stays
-        off: drafts can be reviewed here, and reviewing one does not send it.
+        GitHub search is the live source. Apollo runs only with an API key. Gmail sends
+        one reviewed step only when GMAIL_ACCESS_TOKEN is set. Reviewing a draft does not
+        send it.
       </p>
       {error ? (
         <p className="error" role="alert">

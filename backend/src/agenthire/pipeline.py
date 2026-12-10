@@ -70,6 +70,54 @@ class Pipeline:
             "preference_note": preferences.note,
         }
 
+    def refresh(self, role_id: str, limit: int = 8) -> dict:
+        """Search the saved job description again and keep people already stored."""
+        limit = max(1, min(int(limit), 15))
+        run = self.store.get_run(role_id)
+        job_description = run["role"]["job_description"]
+        brief = extract_brief(job_description)
+        preferences = self.store.preference_context()
+        profiles: list[Profile] = []
+        sources: list[dict] = []
+        for source in self.sources:
+            result = source.search(brief, limit)
+            profiles.extend(result.candidates)
+            sources.append(
+                {
+                    "name": source.name,
+                    "status": result.status,
+                    "message": result.message,
+                    "query": result.query,
+                    "fetched": len(result.candidates),
+                }
+            )
+        profiles = _dedupe(profiles)
+        known = self.store.known_identities(role_id)
+        ranked: list[tuple[Profile, object]] = []
+        filtered: list[tuple[Profile, object]] = []
+        skipped = 0
+        for profile in profiles:
+            if (profile.source, profile.external_id.lower()) in known:
+                skipped += 1
+                continue
+            scored = score_profile(profile, brief, preferences)
+            if scored.passed:
+                ranked.append((profile, scored))
+            else:
+                filtered.append((profile, scored))
+        ranked.sort(key=lambda item: item[1].score, reverse=True)
+        filtered.sort(key=lambda item: item[1].score, reverse=True)
+        added = self.store.add_candidates(role_id, ranked[:limit], filtered)
+        self.store.update_role_brief(
+            role_id,
+            brief,
+            {"sources": sources, "preference_note": preferences.note},
+        )
+        payload = self.store.get_run(role_id)
+        payload["added"] = added
+        payload["skipped"] = skipped
+        return payload
+
     def draft_for(self, candidate_id: str) -> dict:
         candidate = self.store.get_candidate(candidate_id)
         run = self.store.get_run(candidate["role_id"])
